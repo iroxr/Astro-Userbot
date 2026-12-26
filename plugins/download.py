@@ -25,9 +25,9 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from telethon import types
+from telethon import Button, types
 
-from core.api import PREFIX, client, command, fail, group, reason, ui
+from core.api import PREFIX, client, command, fail, flow, group, reason, ui
 
 CMD_VIDEO = "تنزيل فيديو"
 CMD_AUDIO = "تنزيل صوت"
@@ -652,12 +652,12 @@ async def _run(event, job, option):
                     )]
                     caption = f"🎵 {title}\nالجودة: {option['label']}"
                 await client.send_file(
-                    await _resolve(job["chat_id"]),
+                    await _resolve(job.get("send_to") or job["chat_id"]),
                     path,
                     caption=caption[:1000],
                     attributes=attributes,
                     supports_streaming=(kind == "video"),
-                    reply_to=job.get("topic_id"),
+                    reply_to=None if job.get("send_to") else job.get("topic_id"),
                     progress_callback=upload_progress,
                 )
         except _Cancelled:
@@ -753,6 +753,181 @@ async def _start(event, args, kind):
         f"الاختيار صالح {CHOICE_TTL // 60} دقايق، والملف بينبعت لنفس المحادثة اللي كتبت فيها الامر"
     )
     await event.edit(ui.card(f"اختر جودة {kind_ar}", rows))
+
+
+# ---- button flow in the companion (admin) bot ---------------------------------
+# Main-menu button "⬇️ التنزيل": asks for a link, then video or audio, then the
+# qualities as buttons. The file is sent into the bot chat itself. The typed
+# commands above keep working exactly as before.
+
+F_ASK_LINK = "⬇️ ابعت رابط الفيديو اللي بدك تنزله\nمن يوتيوب او تيك توك او انستغرام او اي موقع"
+F_BAD_LINK = "❌ ما لقيت رابط بالرسالة\nابعت الرابط لحاله من جديد"
+F_KIND = "🎬 {title}\n\nبدك تنزله فيديو ولا صوت؟"
+F_QUALITY = "🎬 {title}\n\nاختار {kind}:"
+F_AGAIN = "⬇️ تنزيل ثاني"
+F_HOME = "🏠 القائمة الرئيسية"
+F_CANCEL = "❌ الغاء"
+F_VIDEO = "🎬 فيديو"
+F_AUDIO = "🎵 صوت"
+
+_flow_state = {}
+
+
+class _FlowEvent:
+    """Adapter so _run/_report can write progress into the bot panel message."""
+
+    def __init__(self, bot, chat, msg):
+        self.bot, self.chat_id, self.msg = bot, chat, msg
+        self.job = type("Job", (), {"entry": None})()
+        self.last = ""
+
+    async def edit(self, text=None, *args, **kwargs):
+        self.last = text or ""
+        try:
+            await self.bot.edit_message(self.chat_id, self.msg, self.last,
+                                        buttons=None, link_preview=False)
+        except Exception:
+            pass
+        return None
+
+
+async def _flow_show(bot, chat, msg, text, buttons):
+    try:
+        await bot.edit_message(chat, msg, text, buttons=buttons, link_preview=False)
+    except Exception:
+        log.exception("download flow could not edit the panel message")
+
+
+def _flow_buttons(*rows):
+    return [list(row) for row in rows]
+
+
+def _done_buttons():
+    return _flow_buttons(
+        [Button.inline(F_AGAIN, data=b"f:download:start")],
+        [Button.inline(F_HOME, data=b"m:0")],
+    )
+
+
+class _DownloadFlow:
+    async def start(self, event):
+        _flow_state.clear()
+        me = await event.client.get_me()
+        _flow_state.update(bot_id=me.id, chat=event.chat_id, msg=event.message_id)
+        await _flow_show(event.client, event.chat_id, event.message_id, F_ASK_LINK,
+                         _flow_buttons([Button.inline(F_CANCEL, data=b"m:0")]))
+        return {"chat": event.chat_id, "msg": event.message_id}
+
+    async def text(self, event, pend):
+        bot, chat, msg = event.client, pend["chat"], pend["msg"]
+        url, _ = _extract_url(event.raw_text or "")
+        if not url:
+            await _flow_show(bot, chat, msg, F_BAD_LINK,
+                             _flow_buttons([Button.inline(F_CANCEL, data=b"m:0")]))
+            return pend
+        try:
+            _check_url(url)
+        except Problem as exc:
+            await _flow_show(bot, chat, msg, f"❌ {exc.cause}\nالحل: {exc.hint or ''}",
+                             _done_buttons())
+            return None
+        _flow_state.update(url=url, chat=chat, msg=msg)
+        if not _flow_state.get("bot_id"):
+            _flow_state["bot_id"] = (await bot.get_me()).id
+        await _flow_show(bot, chat, msg, F_KIND.format(title=html.escape(url[:120])),
+                         _flow_buttons(
+                             [Button.inline(F_VIDEO, data=b"f:download:kind:video"),
+                              Button.inline(F_AUDIO, data=b"f:download:kind:audio")],
+                             [Button.inline(F_CANCEL, data=b"f:download:cancel")],
+                         ))
+        return None
+
+    async def callback(self, event, step):
+        bot, chat, msg = event.client, event.chat_id, event.message_id
+        _flow_state.update(chat=chat, msg=msg)
+        if step == "cancel":
+            if active is not None:
+                active["cancel"] = True
+            _flow_state.clear()
+            await _flow_show(bot, chat, msg, T_CANCELLED, _done_buttons())
+            return None
+        if step.startswith("kind:"):
+            return await self._kind(bot, chat, msg, step.split(":", 1)[1])
+        if step.startswith("q:"):
+            return await self._quality(bot, chat, msg, int(step.split(":", 1)[1]))
+        return None
+
+    async def _kind(self, bot, chat, msg, kind):
+        kind_ar = KIND_VIDEO if kind == "video" else KIND_AUDIO
+        if active is not None:
+            await _flow_show(bot, chat, msg, T_BUSY.format(**_fmt()), _done_buttons())
+            return None
+        await _flow_show(bot, chat, msg, T_PROBING, None)
+        adapter = _FlowEvent(bot, chat, msg)
+        try:
+            info = await asyncio.to_thread(_probe, _flow_state["url"])
+            options = _video_options(info) if kind == "video" else _audio_options(info)
+        except Exception as exc:
+            await _report(adapter, kind_ar, exc)
+            await _flow_show(bot, chat, msg, adapter.last, _done_buttons())
+            return None
+        job = {
+            "kind": kind,
+            "url": _flow_state["url"],
+            "title": info.get("title") or "بدون عنوان",
+            "duration": info.get("duration"),
+            "chat_id": chat,
+            "send_to": _flow_state.get("bot_id"),
+            "options": options,
+            "yt_client": info.get("_astro_client"),
+            "until": time.time() + CHOICE_TTL,
+        }
+        _flow_state["job"] = job
+        if len(options) == 1:
+            await self._run_job(bot, chat, msg, job, options[0])
+            return None
+        rows = []
+        for i, option in enumerate(options):
+            label = option["label"]
+            if option.get("size"):
+                label += f" — {_size(option['size'])}"
+                if option["size"] > MAX_BYTES:
+                    label += " ⛔"
+            rows.append([Button.inline(label, data=f"f:download:q:{i}".encode())])
+        rows.append([Button.inline(F_CANCEL, data=b"f:download:cancel")])
+        title = html.escape(job["title"][:200])
+        if _duration(job["duration"]):
+            title += f"\nالمدة: {_duration(job['duration'])}"
+        await _flow_show(bot, chat, msg,
+                         F_QUALITY.format(title=title, kind="الدقة" if kind == "video" else "الجودة"),
+                         rows)
+        return None
+
+    async def _quality(self, bot, chat, msg, index):
+        job = _flow_state.get("job")
+        if not job or index >= len(job["options"]):
+            await _flow_show(bot, chat, msg, T_NO_PENDING.format(**_fmt()), _done_buttons())
+            return None
+        option = job["options"][index]
+        if option.get("size") and option["size"] > MAX_BYTES:
+            text = T_TOO_BIG.format(size=_size(option["size"]),
+                                    limit=_size(MAX_BYTES), **_fmt())
+            await _flow_show(bot, chat, msg, text, _done_buttons())
+            return None
+        await self._run_job(bot, chat, msg, job, option)
+        return None
+
+    async def _run_job(self, bot, chat, msg, job, option):
+        adapter = _FlowEvent(bot, chat, msg)
+        await _run(adapter, job, option)
+        _flow_state.pop("job", None)
+        await _flow_show(bot, chat, msg, adapter.last or T_DONE.format(
+            kind=KIND_VIDEO if job["kind"] == "video" else KIND_AUDIO,
+            quality=option["label"], size="", title=html.escape(job["title"][:200])),
+            _done_buttons())
+
+
+flow("download", "⬇️ التنزيل", _DownloadFlow(), order=10)
 
 
 @command(CMD_VIDEO, "تنزيل فيديو من رابط مع اختيار الجودة", order=10)
