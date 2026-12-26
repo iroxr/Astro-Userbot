@@ -3,78 +3,34 @@
 # ✦ Astro Userbot ✦
 
 **A small, plugin-first Telegram userbot built on Telethon.**
-One file = one feature. Drop it in, and it just works.
-
-![Python](https://img.shields.io/badge/Python-3.12-blue?logo=python&logoColor=white)
-![Telethon](https://img.shields.io/badge/Telethon-%E2%89%A5%201.36-2CA5E0?logo=telegram&logoColor=white)
-![Deploy](https://img.shields.io/badge/Deploy-Render-46E3B7?logo=render&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-green)
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/iroxr/Astro-Userbot)
 
-[Features](#features) · [Quick start](#quick-start) · [Commands](#commands)
-
 </div>
 
 ---
 
-Astro runs on your own Telegram account and answers to simple dot-commands like `.الاوامر`. The core is intentionally empty — it only handles commands, menus, and settings. Every feature is a plugin: a single Python file you add, remove, or write yourself.
+## Connect it to your Telegram account
 
-## Features
+1. Go to [my.telegram.org](https://my.telegram.org) → **API development tools** and copy your `API_ID` and `API_HASH`.
+2. Run the session generator and log in with your phone number:
 
-- **Plugin-first** — adding a file adds its commands and menu automatically; removing it removes them.
-- **Install from Telegram** — send a `.py` file with `.اضافة ملف`, then `.تحديث`. No git, no redeploy.
-- **Fail-safe** — a broken plugin is disabled and reported; the rest keeps running.
-- **Private settings** — settings live in your own Upstash Redis database, never in GitHub.
-- **Clean chats** — command results go to a dedicated events channel the bot creates itself, and the command message is deleted.
-- **Optional control bot** — set `BOT_TOKEN` and get a private bot with buttons for every command. It answers only you.
+   ```bash
+   pip install telethon
+   python gen_session.py
+   ```
 
-Included plugins: **deleted** (archive deleted/edited messages), **selfdestruct** (save self-destructing media), **forward** (forward by link, no source name), **selfping** (keep the free host awake).
-
-## Quick start
-
-1. Get `API_ID` and `API_HASH` from [my.telegram.org](https://my.telegram.org).
-2. Run `python gen_session.py` and copy the `SESSION` it prints.
+   Copy the `SESSION` string it prints. This is what links Astro to your account — treat it like a password and never share it.
 3. Create a free [Upstash](https://upstash.com) Redis database and copy its REST URL and token.
 4. Create a private GitHub repository for plugin storage, and a fine-grained token with **Contents: Read and write** on it.
-5. Press **Deploy to Render** above and fill in the variables.
+5. Press **Deploy to Render** above and fill in the variables:
 
-| Variable | Required | What it is |
-|---|:---:|---|
-| `API_ID` / `API_HASH` | yes | From my.telegram.org |
-| `SESSION` | yes | From `gen_session.py` |
-| `GITHUB_TOKEN` / `GITHUB_REPO` | yes | Token + private storage repo (`owner/repo`) |
-| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | yes | Settings storage |
-| `BOT_TOKEN` | no | Private control bot from @BotFather |
+   | Variable | Value |
+   |---|---|
+   | `API_ID` / `API_HASH` | From my.telegram.org |
+   | `SESSION` | From `gen_session.py` |
+   | `GITHUB_TOKEN` / `GITHUB_REPO` | Token + private storage repo (`owner/repo`) |
+   | `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | From your Upstash database |
+   | `BOT_TOKEN` | Optional — private control bot from @BotFather |
 
-When it starts, send `.الاوامر` from any chat to open the menu.
-
-## Commands
-
-| Command | Action |
-|---|---|
-| `.الاوامر` | Main menu |
-| `.اوامر <name>` | Commands of one group |
-| `.الحالة` | Status card |
-| `.اضافة ملف` | Install a plugin from an attached `.py` file |
-| `.تحديث` | Pull plugins and restart |
-| `.اعادة تشغيل` | Restart |
-
-## Security
-
-- Your `SESSION` is full access to your Telegram account. Never share it or commit it — environment variables only.
-- Keep `GITHUB_TOKEN` limited to the storage repository, and treat `BOT_TOKEN` like a password.
-- Only install plugins you wrote or have read. They run with your account's full power.
-- Use responsibly and follow Telegram's terms. Abuse can get your account limited or banned.
-
-## License
-
-[MIT](LICENSE)
-
----
-
-<div align="center">
-
-Made with ✦ for people who like their tools small and extendable.
-
-</div>
+6. When the deploy finishes, open Telegram and send `.الاوامر` from any chat. If the menu appears, Astro is connected to your account.
