@@ -60,23 +60,6 @@ When it starts, send `.الاوامر` from any chat to open the menu.
 | `.تحديث` | Pull plugins and restart |
 | `.اعادة تشغيل` | Restart |
 
-## Writing a plugin
-
-```python
-from core.api import command, group, scope
-
-group("example")
-store = scope("example")
-
-
-@command("example on")
-async def example_on(event, args):
-    store.set("enabled", True)
-    await event.edit("✅ on")
-```
-
-Start from [`plugins/_template.py`](plugins/_template.py).
-
 ## Security
 
 - Your `SESSION` is full access to your Telegram account. Never share it or commit it — environment variables only.
