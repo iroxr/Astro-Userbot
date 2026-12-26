@@ -94,6 +94,7 @@ S_LIBRARY = "مكتبة yt-dlp"
 S_FFMPEG = "دمج الصوت والصورة (ffmpeg)"
 S_JS = "محرك جافاسكربت ليوتيوب"
 S_COOKIES = "كوكيز يوتيوب"
+S_PROXY = "بروكسي يوتيوب"
 S_STATE = "الحالة الان"
 S_IDLE = "جاهز، ما في تنزيل شغال"
 S_WAITING = "بانتظار اختيار جودة ({kind})"
@@ -260,7 +261,12 @@ def _cookies():
     return path
 
 
-def _base_opts(yt_client=None):
+def _proxy():
+    """Optional residential proxy for YouTube only, from the host environment."""
+    return os.getenv("YOUTUBE_PROXY", "").strip() or None
+
+
+def _base_opts(yt_client=None, url=None):
     opts = {
         "quiet": True,
         "no_warnings": True,
@@ -284,6 +290,9 @@ def _base_opts(yt_client=None):
         opts["cookiefile"] = cookies
     if yt_client:
         opts["extractor_args"] = {"youtube": {"player_client": [yt_client]}}
+    proxy = _proxy()
+    if proxy and url and _is_youtube(url):
+        opts["proxy"] = proxy
     return opts
 
 
@@ -304,7 +313,7 @@ def _probe(url):
     last = None
     for yt_client in clients:
         try:
-            with yt_dlp.YoutubeDL(_base_opts(yt_client)) as ydl:
+            with yt_dlp.YoutubeDL(_base_opts(yt_client, url)) as ydl:
                 info = ydl.extract_info(url, download=False)
         except Exception as exc:
             last = exc
@@ -450,7 +459,7 @@ def _download(url, kind, option, folder, hook, yt_client=None):
 
 
 def _download_once(yt_dlp, url, kind, option, folder, hook, yt_client):
-    opts = _base_opts(yt_client)
+    opts = _base_opts(yt_client, url)
     opts.update({
         "format": option["format"],
         "outtmpl": os.path.join(folder, "media.%(ext)s"),
@@ -821,6 +830,7 @@ async def download_status(event, args):
         (S_FFMPEG, ui.flag(_ffmpeg())),
         (S_JS, ", ".join(_js_runtimes()) or "⛔ غير موجود"),
         (S_COOKIES, ui.flag(bool(_cookies()))),
+        (S_PROXY, ui.flag(bool(_proxy()))),
         (S_STATE, state),
         (S_DONE, stats["done"]),
         (S_LAST, ui.ago(stats["last"])),
