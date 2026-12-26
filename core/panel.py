@@ -72,7 +72,7 @@ def _paginate(buttons, page, nav):
 def main(page=0):
     """(text, buttons) of the main menu: one button per group."""
     names = registry.groups()
-    if not names:
+    if not names and not registry.flows:
         return ui.card(lang.PANEL_TITLE, [lang.PANEL_EMPTY]), None
     total = sum(len(registry.by_group(n)) for n in names)
     text = ui.card(lang.PANEL_TITLE, [
@@ -82,7 +82,11 @@ def main(page=0):
         lang.PANEL_PICK,
     ])
     buttons = [Button.inline(n, data=f"g:{_id(n)}:0") for n in names]
-    return text, _paginate(buttons, page, "m")
+    rows = _paginate(buttons, page, "m")
+    if page == 0:
+        wizards = sorted(registry.flows.values(), key=lambda f: (f.order, f.seq))
+        rows = [[Button.inline(f.label, data=f"f:{f.name}:start")] for f in wizards] + rows
+    return text, rows
 
 
 def group_menu(gid, page=0):
@@ -263,6 +267,14 @@ async def take_text(event):
         _pending = pend  # keep waiting: the message had no text (a sticker, a photo...)
         await event.respond(lang.PANEL_ASK_EMPTY)
         return True
+    if pend.get("flow"):
+        wizard = registry.flows.get(pend["flow"])
+        if wizard is None:
+            text, buttons = _gone()
+            await _show(event.client, pend["chat"], pend["msg"], text, buttons)
+            return True
+        _keep(await wizard.handler.text(event, pend), pend["flow"])
+        return True
     cmd = _find_cmd(pend["cid"])
     if cmd is None:
         text, buttons = _gone()
@@ -318,6 +330,15 @@ async def on_callback(event):
         await _answer(event, lang.PANEL_ERROR, alert=True)
 
 
+def _keep(result, name):
+    """Store what a flow step returned: a dict means it waits for a text message."""
+    global _pending
+    if isinstance(result, dict):
+        _pending = {"flow": name, "until": time.time() + ASK_TTL, **result}
+    else:
+        _pending = None
+
+
 async def _dispatch(event, data):
     global _pending
     kind, _, rest = data.partition(":")
@@ -337,6 +358,22 @@ async def _dispatch(event, data):
         shown = group_menu(gid, int(page or 0))
         text, buttons = shown if shown else _gone()
         await _edit(event, text, buttons)
+        return
+
+    if kind == "f":
+        name, _, step = rest.partition(":")
+        wizard = registry.flows.get(name)
+        if wizard is None:
+            await _answer(event)
+            text, buttons = _gone()
+            await _edit(event, text, buttons)
+            return
+        _pending = None
+        await _answer(event)
+        if step == "start":
+            _keep(await wizard.handler.start(event), name)
+        else:
+            _keep(await wizard.handler.callback(event, step), name)
         return
 
     cmd = _find_cmd(rest)
