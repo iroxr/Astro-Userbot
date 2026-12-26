@@ -23,6 +23,23 @@ class Command:
 
 
 @dataclass
+class Flow:
+    """A button wizard in the companion bot: a main-menu button, then steps.
+
+    The handler object provides async start(event), text(event, pending) and
+    callback(event, data). Each returns a dict to keep waiting for the owner's
+    next text message, or None when nothing is awaited.
+    """
+
+    name: str
+    label: str
+    handler: object
+    plugin: str
+    order: int
+    seq: int
+
+
+@dataclass
 class BotCmd:
     name: str
     desc: str
@@ -32,6 +49,7 @@ class BotCmd:
 
 commands = {}
 bot_commands = {}
+flows = {}
 start_hooks = []
 current = None  # plugin being loaded, set by the loader
 
@@ -46,7 +64,7 @@ BOT_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 def _own():
     if current is None:
         raise PluginError(lang.REG_LOCKED)
-    return _owned.setdefault(current, {"names": [], "handlers": [], "hooks": [], "bot": []})
+    return _owned.setdefault(current, {"names": [], "handlers": [], "hooks": [], "bot": [], "flows": []})
 
 
 def _invalidate():
@@ -103,6 +121,19 @@ def bot_command(name, desc=""):
     return wrap
 
 
+def flow(name, label, handler, order=50):
+    """Register a button wizard shown at the top of the panel main menu."""
+    owned = _own()
+    key = name.strip().lower()
+    if not BOT_NAME.match(key):
+        raise PluginError(lang.BOT_BAD_NAME.format(name=name))
+    if key in flows:
+        raise PluginError(lang.BOT_DUP.format(name=key, plugin=flows[key].plugin))
+    flows[key] = Flow(key, label, handler, current, order, next(_seq))
+    owned["flows"].append(key)
+    return handler
+
+
 def listener(builder):
     def wrap(fn):
         owned = _own()
@@ -128,6 +159,8 @@ def rollback(plugin):
         commands.pop(key, None)
     for key in owned["bot"]:
         bot_commands.pop(key, None)
+    for key in owned.get("flows", []):
+        flows.pop(key, None)
     for fn, builder in owned["handlers"]:
         client.remove_event_handler(fn, builder)
     for hook in owned["hooks"]:
