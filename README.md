@@ -12,7 +12,7 @@ One file = one feature. Drop it in, and it just works.
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/iroxr/Astro-Userbot)
 
-[Features](#features) · [Quick start](#quick-start) · [Commands](#commands) · [العربية](#-بالعربي)
+[Features](#features) · [Quick start](#quick-start) · [Commands](#commands)
 
 </div>
 
@@ -87,28 +87,6 @@ Start from [`plugins/_template.py`](plugins/_template.py).
 ## License
 
 [MIT](LICENSE)
-
----
-
-## 🇵🇸 بالعربي
-
-**Astro Userbot** بوت تيليجرام صغير يشتغل على حسابك الشخصي. النواة فاضية عن قصد، وكل ميزة عبارة عن ملف بلغن واحد: بتضيفه بتشتغل، بتحذفه بتروح.
-
-**المميزات**
-- تثبيت البلغن من تيليجرام مباشرة: ارسل الملف مع `.اضافة ملف` ثم `.تحديث`.
-- اذا بلغن فيه خطأ بيتعطل لحاله والبوت بيكمل شغل عادي.
-- الاعدادات بتنحفظ بقاعدة Upstash Redis الخاصة فيك، مش على GitHub.
-- نتائج الاوامر بتروح لقناة احداث بينشئها البوت لحاله، ورسالة الامر بتنحذف فبتضل محادثاتك نظيفة.
-- بوت تحكم خاص اختياري بازرار لكل الاوامر، بيرد عليك انت بس.
-
-**البدء السريع**
-1. خذ `API_ID` و`API_HASH` من my.telegram.org.
-2. شغل `python gen_session.py` وانسخ قيمة `SESSION`.
-3. اعمل قاعدة Redis مجانية على Upstash وانسخ رابطها وتوكنها.
-4. اعمل مستودع GitHub خاص لتخزين البلغنز، وتوكن بصلاحية Contents على هاد المستودع بس.
-5. اضغط زر **Deploy to Render** فوق واملأ المتغيرات، ثم ارسل `.الاوامر`.
-
-**تنبيه:** قيمة `SESSION` بتعطي وصول كامل لحسابك، لا تشاركها أبداً. وثبت فقط بلغنز انت كتبتها او قرأتها.
 
 ---
 
