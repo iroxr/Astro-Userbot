@@ -30,7 +30,7 @@ It is designed to run for free on a Render web service, with all state stored in
 - **Plugin-first.** One file = one feature. Adding a file adds its menu and commands automatically; removing it removes them.
 - **Hot install.** Send a `.py` file to Telegram and run one command. No git, no manual redeploy.
 - **Fail-safe loading.** A broken plugin is rolled back and reported; the rest of the bot keeps running.
-- **Persistent by design.** Settings are saved to `data/settings.json` in your repo through a simple key-value store.
+- **Persistent by design.** Settings are saved to a private Upstash Redis database through a simple key-value store — never to GitHub.
 - **Events channel.** Command output and notifications are written to a dedicated channel (`قناة الاحداث`) that the bot finds or creates itself. The command message is deleted so your chats stay clean.
 - **Private companion bot (optional).** Set `BOT_TOKEN` and a bot that answers only you appears: built-in `/start`, `/status`, `/commands`, plus plugin commands and push notifications.
 - **Button panel.** `/menu` in the bot opens the same groups and commands as `.الاوامر`, as tappable buttons. It is built from the registry, so every current and future plugin shows up without any change.
@@ -56,7 +56,7 @@ You also need a Telegram `API_ID` / `API_HASH` from [my.telegram.org](https://my
 
 Two things are needed before you press the button:
 
-**1. A private storage repository.** Create an empty **private** repository on your GitHub account and tick *Add a README* so it has a first commit. The bot saves its settings and installed plugins there (they may contain chat IDs and user IDs, so it must not be public). This is separate from the code repository the button deploys.
+**1. A private storage repository.** Create an empty **private** repository on your GitHub account and tick *Add a README* so it has a first commit. The bot saves its installed plugins there. Settings (which contain chat IDs and user IDs) go to Upstash Redis instead, never to GitHub. This is separate from the code repository the button deploys.
 
 **2. Your credentials.**
 
@@ -112,6 +112,8 @@ python main.py
 | `GITHUB_TOKEN`  | yes | Fine-grained token with Contents read/write on the repo |
 | `GITHUB_REPO`   | yes | Your **storage** repository, `owner/repo` (private) |
 | `GITHUB_BRANCH` | no  | Defaults to `main` |
+| `UPSTASH_REDIS_REST_URL` | yes | Upstash Redis REST URL (settings storage) |
+| `UPSTASH_REDIS_REST_TOKEN` | yes | Upstash Redis REST token |
 | `BOT_TOKEN`     | no  | Token of the private companion bot from @BotFather |
 | `GROUP_LINK`    | no  | Link used on the status card title |
 | `PREFIX`        | no  | Command prefix, defaults to `.` |

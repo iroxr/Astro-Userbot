@@ -12,7 +12,8 @@ logging.basicConfig(
 )
 log = logging.getLogger("astro")
 
-REQUIRED = ("API_ID", "API_HASH", "SESSION", "GITHUB_TOKEN", "GITHUB_REPO")
+REQUIRED = ("API_ID", "API_HASH", "SESSION", "GITHUB_TOKEN", "GITHUB_REPO",
+            "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN")
 
 
 async def run():
@@ -69,6 +70,7 @@ async def run():
         await client.run_until_disconnected()
     finally:
         await settings.flush()
+        await settings.close()
         await bot.stop()
         await storage.close()
 

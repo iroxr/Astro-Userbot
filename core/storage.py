@@ -75,6 +75,8 @@ async def read(path):
 
 
 async def write(path, data, message):
+    if path == "data/settings.json":
+        raise StorageError("settings are stored in Upstash Redis, never on GitHub")
     async with _lock:
         for _ in range(3):
             current, sha = await read(path)
