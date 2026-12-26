@@ -92,6 +92,8 @@ T_NO_MEDIA = "❌ ما لقيت فيديو او صوت قابل للتنزيل �
 S_TITLE = "حالة التنزيل"
 S_LIBRARY = "مكتبة yt-dlp"
 S_FFMPEG = "دمج الصوت والصورة (ffmpeg)"
+S_JS = "محرك جافاسكربت ليوتيوب"
+S_COOKIES = "كوكيز يوتيوب"
 S_STATE = "الحالة الان"
 S_IDLE = "جاهز، ما في تنزيل شغال"
 S_WAITING = "بانتظار اختيار جودة ({kind})"
@@ -211,8 +213,55 @@ def _ffmpeg():
 # ---- yt-dlp: probe ------------------------------------------------------------
 
 
-def _base_opts():
-    return {
+# YouTube walls off datacenter IPs (Render included) with a bot check. Other
+# player clients sometimes get through, so they are tried in this order.
+YOUTUBE_CLIENTS = (None, "tv", "web_embedded", "android_vr", "mweb")
+_cookie_file = None
+
+
+def _is_youtube(url):
+    host = (urlparse(url).hostname or "").lower()
+    return host in ("youtube.com", "www.youtube.com", "m.youtube.com",
+                    "music.youtube.com", "youtu.be", "www.youtu.be",
+                    "youtube-nocookie.com", "www.youtube-nocookie.com")
+
+
+def _js_runtimes():
+    """yt-dlp needs a JS runtime for YouTube; Render ships node and bun, not deno."""
+    found = {}
+    for name in ("deno", "node", "bun"):
+        path = shutil.which(name)
+        if path:
+            found[name] = {"path": path}
+    return found
+
+
+def _cookies():
+    """Optional YouTube cookies from the host environment, never from chat.
+
+    YOUTUBE_COOKIES holds Netscape-format cookie text, or YOUTUBE_COOKIES_FILE
+    points at a file. Written once to a private temp file for yt-dlp.
+    """
+    global _cookie_file
+    if _cookie_file:
+        return _cookie_file
+    path = os.getenv("YOUTUBE_COOKIES_FILE", "").strip()
+    if path and os.path.isfile(path):
+        _cookie_file = path
+        return path
+    text = os.getenv("YOUTUBE_COOKIES", "").strip()
+    if not text:
+        return None
+    fd, path = tempfile.mkstemp(prefix="astro-cookies-", suffix=".txt")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text if text.endswith("\n") else text + "\n")
+    os.chmod(path, 0o600)
+    _cookie_file = path
+    return path
+
+
+def _base_opts(yt_client=None):
+    opts = {
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
@@ -222,6 +271,28 @@ def _base_opts():
         "fragment_retries": 3,
         "extractor_retries": 2,
     }
+    runtimes = _js_runtimes()
+    if runtimes:
+        opts["js_runtimes"] = runtimes
+    try:
+        import yt_dlp_ejs  # noqa: F401
+    except ImportError:
+        # challenge scripts are fetched from yt-dlp's own GitHub when needed
+        opts["remote_components"] = ["ejs:github"]
+    cookies = _cookies()
+    if cookies:
+        opts["cookiefile"] = cookies
+    if yt_client:
+        opts["extractor_args"] = {"youtube": {"player_client": [yt_client]}}
+    return opts
+
+
+def _bot_wall(exc):
+    text = str(exc).lower()
+    return any(mark in text for mark in (
+        "sign in to confirm", "not a bot", "confirm your age",
+        "http error 403", "403: forbidden", "captcha",
+    ))
 
 
 def _probe(url):
@@ -229,14 +300,26 @@ def _probe(url):
         import yt_dlp
     except ImportError:
         raise Problem(T_NO_LIBRARY)
-    with yt_dlp.YoutubeDL(_base_opts()) as ydl:
-        info = ydl.extract_info(url, download=False)
-    if info and info.get("entries"):
-        entries = [e for e in info["entries"] if e]
-        info = entries[0] if entries else None
-    if not info:
-        raise Problem(T_NO_MEDIA)
-    return info
+    clients = YOUTUBE_CLIENTS if _is_youtube(url) else (None,)
+    last = None
+    for yt_client in clients:
+        try:
+            with yt_dlp.YoutubeDL(_base_opts(yt_client)) as ydl:
+                info = ydl.extract_info(url, download=False)
+        except Exception as exc:
+            last = exc
+            if _bot_wall(exc) and yt_client is not clients[-1]:
+                log.info("youtube bot wall with client %s, trying next", yt_client)
+                continue
+            raise
+        if info and info.get("entries"):
+            entries = [e for e in info["entries"] if e]
+            info = entries[0] if entries else None
+        if not info:
+            raise Problem(T_NO_MEDIA)
+        info["_astro_client"] = yt_client
+        return info
+    raise last
 
 
 def _format_size(fmt, duration=0):
@@ -339,12 +422,35 @@ def _audio_options(info):
 # ---- yt-dlp: download ----------------------------------------------------------
 
 
-def _download(url, kind, option, folder, hook):
+def _download(url, kind, option, folder, hook, yt_client=None):
     try:
         import yt_dlp
     except ImportError:
         raise Problem(T_NO_LIBRARY)
-    opts = _base_opts()
+    if _is_youtube(url):
+        clients = [yt_client] + [c for c in YOUTUBE_CLIENTS if c != yt_client]
+    else:
+        clients = [None]
+    last = None
+    for client_name in clients:
+        try:
+            return _download_once(yt_dlp, url, kind, option, folder, hook, client_name)
+        except (_Cancelled, Problem):
+            raise
+        except Exception as exc:
+            if active and active.get("cancel"):
+                raise _Cancelled()
+            last = exc
+            if not _bot_wall(exc) or client_name is clients[-1]:
+                raise
+            log.info("youtube bot wall on download with client %s, trying next", client_name)
+            for stale in Path(folder).glob("media.*"):
+                stale.unlink(missing_ok=True)
+    raise last
+
+
+def _download_once(yt_dlp, url, kind, option, folder, hook, yt_client):
+    opts = _base_opts(yt_client)
     opts.update({
         "format": option["format"],
         "outtmpl": os.path.join(folder, "media.%(ext)s"),
@@ -400,8 +506,10 @@ def _arabic_error(exc):
     """(cause, hint) for the yt-dlp failures a user actually meets, else None."""
     text = str(exc).lower()
     if "sign in to confirm" in text or "not a bot" in text or "confirm your age" in text:
-        return ("الموقع طالب تأكيد انك مش روبوت او تأكيد عمر، والبوت ما عنده تسجيل دخول للموقع",
-                "جرب بعد شوي او من رابط ثاني لنفس المحتوى")
+        return ("يوتيوب حاجب عنوان خادم Render وطالب تأكيد انك مش روبوت، "
+                "وجربت طرق يوتيوب البديلة وما نفعت من هذا العنوان",
+                "الحل الدائم كوكيز حساب يوتيوب تنحط بمتغير YOUTUBE_COOKIES على Render "
+                "(مش بالشات)، او بروكسي سكني. باقي المواقع بتشتغل عادي")
     if "private" in text or "login required" in text or "members-only" in text or "join this channel" in text:
         return ("المحتوى خاص او للمشتركين وبيحتاج تسجيل دخول", "ابعت رابط محتوى عام")
     if "unsupported url" in text:
@@ -497,7 +605,8 @@ async def _run(event, job, option):
             await event.edit(T_DOWNLOADING.format(kind=kind_ar, quality=option["label"], title=title))
             with tempfile.TemporaryDirectory(prefix="astro-download-") as folder:
                 path, info = await asyncio.to_thread(
-                    _download, job["url"], kind, option, folder, hook)
+                    _download, job["url"], kind, option, folder, hook,
+                    job.get("yt_client"))
                 if active and active.get("cancel"):
                     raise _Cancelled()
                 size = os.path.getsize(path)
@@ -598,6 +707,7 @@ async def _start(event, args, kind):
         "chat_id": event.chat_id,
         "topic_id": _topic_id(event),
         "options": options,
+        "yt_client": info.get("_astro_client"),
         "until": time.time() + CHOICE_TTL,
     }
     wanted = _wanted_quality(rest, kind)
@@ -709,6 +819,8 @@ async def download_status(event, args):
     rows = [
         (S_LIBRARY, library),
         (S_FFMPEG, ui.flag(_ffmpeg())),
+        (S_JS, ", ".join(_js_runtimes()) or "⛔ غير موجود"),
+        (S_COOKIES, ui.flag(bool(_cookies()))),
         (S_STATE, state),
         (S_DONE, stats["done"]),
         (S_LAST, ui.ago(stats["last"])),
